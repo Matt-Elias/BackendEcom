@@ -1,8 +1,14 @@
 const Usuario = require("../Models/User");
 const bcrypt = require("bcrypt");
 const { generarToken } = require("../utils/jwt");
+const { enviarCorreo } = require("../cloudinary/email");
 
-// Crear usuario
+// Generar código de 6 dígitos
+function generarCodigo() {
+    return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+// Crear usuario (por admin)
 exports.crearUsuario = async (req, res) => {
     try {
         const { 
@@ -32,7 +38,9 @@ exports.crearUsuario = async (req, res) => {
             estadoPais,
             ciudad,
             direccion,
-            codigoPostal
+            codigoPostal,
+            // Los usuarios creados por admin los marcamos como verificados
+            emailVerificado: true
         });
 
         res.json({
@@ -145,18 +153,17 @@ exports.cambiarEstadoUsuario = async (req, res) => {
     }
 };
 
+// Login
 exports.loginUsuario = async (req, res) => {
     try {
         const { correoElectronico, contrasena } = req.body;
 
-        // Validar campos requeridos
         if (!correoElectronico || !contrasena) {
             return res.status(400).json({ 
                 error: "Correo electrónico y contraseña son requeridos" 
             });
         }
 
-        // Buscar usuario por correo
         const usuario = await Usuario.findOne({ 
             where: { correoElectronico } 
         });
@@ -167,14 +174,19 @@ exports.loginUsuario = async (req, res) => {
             });
         }
 
-        // Verificar si el usuario está activo
+        // Solo bloquear si es cliente y no ha verificado su correo
+        if (usuario.Rol === "cliente" && !usuario.emailVerificado) {
+            return res.status(403).json({
+                error: "Debes verificar tu correo antes de iniciar sesión"
+            });
+        }
+
         if (usuario.estado === "inactivo") {
             return res.status(403).json({ 
                 error: "Usuario inactivo. Contacte al administrador" 
             });
         }
 
-        // Verificar contraseña
         const contrasenaValida = await bcrypt.compare(contrasena, usuario.contrasena);
 
         if (!contrasenaValida) {
@@ -183,10 +195,8 @@ exports.loginUsuario = async (req, res) => {
             });
         }
 
-        // Generar token JWT
         const token = generarToken(usuario);
 
-        // Responder con token y datos del usuario (sin contraseña)
         res.json({
             mensaje: "Inicio de sesión exitoso",
             token,
@@ -208,6 +218,7 @@ exports.loginUsuario = async (req, res) => {
     }
 };
 
+// Registro público de cliente (con código de verificación por correo)
 exports.registrarUsuario = async (req, res) => {
     try {
         const { 
@@ -222,14 +233,12 @@ exports.registrarUsuario = async (req, res) => {
             codigoPostal
         } = req.body;
 
-        // Validar campos requeridos
         if (!nombre || !apellidoPaterno || !apellidoMaterno || !correoElectronico || !contrasena) {
             return res.status(400).json({ 
                 error: "Todos los campos obligatorios deben ser proporcionados" 
             });
         }
 
-        // Verificar si el correo ya existe
         const usuarioExistente = await Usuario.findOne({ 
             where: { correoElectronico } 
         });
@@ -240,10 +249,11 @@ exports.registrarUsuario = async (req, res) => {
             });
         }
 
-        // Encriptar contraseña
         const contrasenaEncriptada = await bcrypt.hash(contrasena, 10);
 
-        // Crear usuario (siempre como cliente en el registro público)
+        const codigo = generarCodigo();
+        const expira = new Date(Date.now() + 15 * 60 * 1000); // 15 minutos
+
         const nuevoUsuario = await Usuario.create({
             nombre,
             apellidoPaterno,
@@ -251,23 +261,27 @@ exports.registrarUsuario = async (req, res) => {
             correoElectronico,
             contrasena: contrasenaEncriptada,
             tipoUsuario: "cliente",
-            Rol: "cliente", // Siempre cliente en registro
+            Rol: "cliente",
             estadoPais,
             ciudad,
             direccion,
-            codigoPostal
+            codigoPostal,
+            emailVerificado: false,
+            codigoVerificacion: codigo,
+            codigoVerificacionExpira: expira
         });
 
-        // Generar token
-        const token = generarToken(nuevoUsuario);
+        await enviarCorreo({
+            para: correoElectronico,
+            asunto: "Verificación de cuenta",
+            texto: `Hola ${nombre}, tu código de verificación es: ${codigo}. Este código expira en 15 minutos.`
+        });
 
         res.status(201).json({
-            mensaje: "Usuario registrado correctamente",
-            token,
+            mensaje: "Usuario registrado correctamente. Revisa tu correo para verificar la cuenta.",
             usuario: {
                 id: nuevoUsuario.id,
                 nombre: nuevoUsuario.nombre,
-                apellidoPaterno: nuevoUsuario.apellidoPaterno,
                 correoElectronico: nuevoUsuario.correoElectronico,
                 Rol: nuevoUsuario.Rol
             }
@@ -276,6 +290,143 @@ exports.registrarUsuario = async (req, res) => {
     } catch (error) {
         console.log(error);
         res.status(500).json({ error: "Error al registrar usuario" });
+    }
+};
+
+// Verificar cuenta con código
+exports.verificarCuenta = async (req, res) => {
+    try {
+        const { correoElectronico, codigo } = req.body;
+
+        if (!correoElectronico || !codigo) {
+            return res.status(400).json({
+                error: "Correo electrónico y código son requeridos"
+            });
+        }
+
+        const usuario = await Usuario.findOne({ where: { correoElectronico } });
+
+        if (!usuario) {
+            return res.status(404).json({ error: "Usuario no encontrado" });
+        }
+
+        if (usuario.emailVerificado) {
+            return res.status(400).json({ error: "La cuenta ya está verificada" });
+        }
+
+        if (
+            !usuario.codigoVerificacion || 
+            usuario.codigoVerificacion !== codigo ||
+            !usuario.codigoVerificacionExpira ||
+            usuario.codigoVerificacionExpira < new Date()
+        ) {
+            return res.status(400).json({ error: "Código inválido o expirado" });
+        }
+
+        usuario.emailVerificado = true;
+        usuario.codigoVerificacion = null;
+        usuario.codigoVerificacionExpira = null;
+        await usuario.save();
+
+        const token = generarToken(usuario);
+
+        res.json({
+            mensaje: "Cuenta verificada correctamente",
+            token,
+            usuario: {
+                id: usuario.id,
+                nombre: usuario.nombre,
+                correoElectronico: usuario.correoElectronico,
+                Rol: usuario.Rol
+            }
+        });
+
+    } catch (error) {
+        console.log(error);
+        res.status(500).json({ error: "Error al verificar cuenta" });
+    }
+};
+
+// Solicitar código de recuperación de contraseña
+exports.solicitarCodigoRecuperacion = async (req, res) => {
+    try {
+        const { correoElectronico } = req.body;
+
+        if (!correoElectronico) {
+            return res.status(400).json({ error: "El correo electrónico es requerido" });
+        }
+
+        const usuario = await Usuario.findOne({ where: { correoElectronico } });
+
+        // No revelamos si existe o no
+        if (!usuario) {
+            return res.json({
+                mensaje: "Si el correo existe, se ha enviado un código de recuperación"
+            });
+        }
+
+        const codigo = generarCodigo();
+        const expira = new Date(Date.now() + 15 * 60 * 1000); // 15 min
+
+        usuario.codigoRecuperacion = codigo;
+        usuario.codigoRecuperacionExpira = expira;
+        await usuario.save();
+
+        await enviarCorreo({
+            para: correoElectronico,
+            asunto: "Recuperación de contraseña",
+            texto: `Tu código para restablecer la contraseña es: ${codigo}. Expira en 15 minutos.`
+        });
+
+        res.json({
+            mensaje: "Si el correo existe, se ha enviado un código de recuperación"
+        });
+
+    } catch (error) {
+        console.log(error);
+        res.status(500).json({ error: "Error al solicitar código de recuperación" });
+    }
+};
+
+// Restablecer contraseña con código
+exports.restablecerContrasena = async (req, res) => {
+    try {
+        const { correoElectronico, codigo, nuevaContrasena } = req.body;
+
+        if (!correoElectronico || !codigo || !nuevaContrasena) {
+            return res.status(400).json({
+                error: "Correo, código y nueva contraseña son requeridos"
+            });
+        }
+
+        const usuario = await Usuario.findOne({ where: { correoElectronico } });
+
+        if (!usuario) {
+            return res.status(404).json({ error: "Usuario no encontrado" });
+        }
+
+        if (
+            !usuario.codigoRecuperacion || 
+            usuario.codigoRecuperacion !== codigo ||
+            !usuario.codigoRecuperacionExpira ||
+            usuario.codigoRecuperacionExpira < new Date()
+        ) {
+            return res.status(400).json({ error: "Código inválido o expirado" });
+        }
+
+        const contrasenaEncriptada = await bcrypt.hash(nuevaContrasena, 10);
+
+        usuario.contrasena = contrasenaEncriptada;
+        usuario.codigoRecuperacion = null;
+        usuario.codigoRecuperacionExpira = null;
+
+        await usuario.save();
+
+        res.json({ mensaje: "Contraseña actualizada correctamente" });
+
+    } catch (error) {
+        console.log(error);
+        res.status(500).json({ error: "Error al restablecer contraseña" });
     }
 };
 

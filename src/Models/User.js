@@ -37,7 +37,7 @@ const Usuario = sequelize.define("Usuario", {
     tipoUsuario: {
         type: DataTypes.STRING,
         allowNull: false,
-        defaultValue: "cliente" 
+        defaultValue: "cliente"
     },
 
     Rol: {
@@ -52,7 +52,34 @@ const Usuario = sequelize.define("Usuario", {
         defaultValue: "activo"
     },
 
-    // ➕ Nuevos campos
+    // Campos para verificación de correo y recuperación de contraseña
+    emailVerificado: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false
+    },
+
+    codigoVerificacion: {
+        type: DataTypes.STRING,
+        allowNull: true
+    },
+
+    codigoVerificacionExpira: {
+        type: DataTypes.DATE,
+        allowNull: true
+    },
+
+    codigoRecuperacion: {
+        type: DataTypes.STRING,
+        allowNull: true
+    },
+
+    codigoRecuperacionExpira: {
+        type: DataTypes.DATE,
+        allowNull: true
+    },
+
+    // Datos de dirección
     estadoPais: {
         type: DataTypes.STRING,
         allowNull: true
