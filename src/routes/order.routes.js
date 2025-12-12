@@ -1,5 +1,8 @@
 const express = require("express");
 const router = express.Router();
+const { verificarAutenticacion } = require("../middlewares/auth");
+const { adminOEmpleado } = require("../middlewares/roles");
+
 const {
     crearPedido,
     obtenerPedidos,
@@ -7,11 +10,12 @@ const {
     actualizarPedido
 } = require("../controllers/order.controller");
 
-// Rutas para los pedidos
-router.post("/", crearPedido); // Crear pedido
-router.get("/", obtenerPedidos); // Obtener todos los pedidos
-router.get("/:id", obtenerPedido); // Obtener pedido específico
-router.put("/:id", actualizarPedido); // Actualizar pedido
+// Todas requieren autenticación
+router.post("/", verificarAutenticacion, crearPedido); // Cliente crea su pedido
+router.get("/", verificarAutenticacion, obtenerPedidos); // Cliente ve sus pedidos, admin/empleado ven todos
+router.get("/:id", verificarAutenticacion, obtenerPedido); // Ver pedido específico
+router.put("/:id", verificarAutenticacion, adminOEmpleado, actualizarPedido); // Solo admin/empleado actualizan estado
+
 
 module.exports = router;
 

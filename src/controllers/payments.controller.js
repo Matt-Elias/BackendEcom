@@ -4,7 +4,8 @@ const Order = require("../Models/Order");
 
 exports.crearPago = async (req, res) => {
     try {
-        const { pedidoId, usuarioId, monto, metodo_pago, lugarPago, tokenPago } = req.body;
+        const usuarioId = req.usuario.id; // Usuario autenticado
+        const { pedidoId, monto, metodo_pago, lugarPago, tokenPago } = req.body;
 
         // Validar si el pedido existe
         const pedido = await Order.findByPk(pedidoId);
@@ -61,12 +62,27 @@ exports.crearPago = async (req, res) => {
 
 exports.obtenerPagos = async (req, res) => {
     try {
-        const pagos = await Payments.findAll({
-            include: [
-                { model: PaidLocation, as: "pagoEfectivo" },
-                { model: Order, as: "pedido" }
-            ]
-        });
+        let pagos;
+        
+        // Admin y empleado ven todos los pagos
+        if (req.usuario.Rol === "admin" || req.usuario.Rol === "empleado") {
+            pagos = await Payments.findAll({
+                include: [
+                    { model: PaidLocation, as: "pagoEfectivo" },
+                    { model: Order, as: "pedido" }
+                ]
+            });
+        } else {
+            // Cliente solo ve sus pagos
+            pagos = await Payments.findAll({
+                where: { usuarioId: req.usuario.id },
+                include: [
+                    { model: PaidLocation, as: "pagoEfectivo" },
+                    { model: Order, as: "pedido" }
+                ]
+            });
+        }
+        
         res.json(pagos);
     } catch (error) {
         console.log(error);
@@ -86,6 +102,11 @@ exports.obtenerPago = async (req, res) => {
         if (!pago) {
             return res.status(404).json({ error: "Pago no encontrado" });
         }
+
+        if (req.usuario.Rol !== "admin" && req.usuario.Rol !== "empleado" && pago.usuarioId !== req.usuario.id) {
+            return res.status(403).json({ error: "No tienes permiso para ver este pago" });
+        }
+
 
         res.json(pago);
 

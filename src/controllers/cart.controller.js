@@ -6,7 +6,8 @@ const Usuario = require("../Models/User");
 // Crear carrito (con productos)
 exports.crearCarrito = async (req, res) => {
     try {
-        const { usuarioId, productos } = req.body;
+        const usuarioId = req.usuario.id; // Usuario autenticado
+        const { productos } = req.body;
         // productos debe ser un array: [{ productoId: 1, cantidad: 2 }, { productoId: 3, cantidad: 1 }]
 
         // Verificar que el usuario exista
@@ -80,30 +81,58 @@ exports.crearCarrito = async (req, res) => {
 // Obtener todos los carritos
 exports.obtenerCarritos = async (req, res) => {
     try {
-        const carritos = await Carrito.findAll({
-            include: [
-                {
-                    model: Usuario,
-                    as: 'usuario',
-                    attributes: ['id', 'nombre', 'apellidoPaterno', 'correoElectronico']
-                },
-                {
-                    model: ItemCarrito,
-                    as: 'items',
-                    include: [{
-                        model: Producto,
-                        as: 'producto',
-                        attributes: ['id', 'nombreProducto', 'precio']
-                    }]
-                }
-            ]
-        });
+        let carritos;
+        
+        // Si es admin, ve todos los carritos
+        if (req.usuario.Rol === "admin") {
+            carritos = await Carrito.findAll({
+                include: [
+                    {
+                        model: Usuario,
+                        as: 'usuario',
+                        attributes: ['id', 'nombre', 'apellidoPaterno', 'correoElectronico']
+                    },
+                    {
+                        model: ItemCarrito,
+                        as: 'items',
+                        include: [{
+                            model: Producto,
+                            as: 'producto',
+                            attributes: ['id', 'nombreProducto', 'precio']
+                        }]
+                    }
+                ]
+            });
+        } else {
+            // Cliente solo ve su carrito
+            carritos = await Carrito.findAll({
+                where: { usuarioId: req.usuario.id },
+                include: [
+                    {
+                        model: Usuario,
+                        as: 'usuario',
+                        attributes: ['id', 'nombre', 'apellidoPaterno', 'correoElectronico']
+                    },
+                    {
+                        model: ItemCarrito,
+                        as: 'items',
+                        include: [{
+                            model: Producto,
+                            as: 'producto',
+                            attributes: ['id', 'nombreProducto', 'precio']
+                        }]
+                    }
+                ]
+            });
+        }
+        
         res.json(carritos);
     } catch (error) {
         console.log(error);
         res.status(500).json({ error: "Error al obtener carritos" });
     }
 };
+
 
 // Obtener un carrito específico
 exports.obtenerCarrito = async (req, res) => {
@@ -130,6 +159,10 @@ exports.obtenerCarrito = async (req, res) => {
             return res.status(404).json({ error: "Carrito no encontrado" });
         }
 
+        if (req.usuario.Rol !== "admin" && carrito.usuarioId !== req.usuario.id) {
+            return res.status(403).json({ error: "No tienes permiso para ver este carrito" });
+        }
+
         res.json(carrito);
     } catch (error) {
         console.log(error);
@@ -148,6 +181,11 @@ exports.actualizarCarrito = async (req, res) => {
         if (!carrito) {
             return res.status(404).json({ error: "Carrito no encontrado" });
         }
+
+        if (req.usuario.Rol !== "admin" && carrito.usuarioId !== req.usuario.id) {
+            return res.status(403).json({ error: "No tienes permiso para modificar este carrito" });
+        }
+
 
         // Eliminar items anteriores
         await ItemCarrito.destroy({ where: { carritoId: carrito.id } });

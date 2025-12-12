@@ -1,11 +1,17 @@
 const express = require("express");
 const router = express.Router();
+const { verificarAutenticacion } = require("../middlewares/auth");
+const { adminOEmpleado } = require("../middlewares/roles");
 
 const controller = require("../controllers/category.controller");
 
-router.post("/", controller.crearCategoria);
+// PÚBLICAS - Cualquiera puede ver categorías
 router.get("/", controller.obtenerCategorias);
 router.get("/:id", controller.obtenerCategoria);
-router.put("/:id", controller.actualizarCategoria);
+
+
+// PROTEGIDAS - Solo admin y empleado pueden crear/editar categorías
+router.post("/", verificarAutenticacion, adminOEmpleado, controller.crearCategoria);
+router.put("/:id", verificarAutenticacion, adminOEmpleado, controller.actualizarCategoria);
 
 module.exports = router;

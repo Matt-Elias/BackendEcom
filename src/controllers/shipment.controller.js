@@ -53,7 +53,18 @@ exports.crearEnvio = async (req, res) => {
 // Obtener todos los envíos
 exports.obtenerEnvios = async (req, res) => {
     try {
-        const envios = await Shipment.findAll();
+        let envios;
+        
+        // Solo admin y empleado pueden ver todos los envíos
+        if (req.usuario.Rol === "admin" || req.usuario.Rol === "empleado") {
+            envios = await Shipment.findAll();
+        } else {
+            // Cliente solo ve sus envíos
+            envios = await Shipment.findAll({
+                where: { id_usuario: req.usuario.id }
+            });
+        }
+        
         res.json(envios);
     } catch (error) {
         res.status(500).json({ error: "Error al obtener envíos" });
@@ -63,8 +74,15 @@ exports.obtenerEnvios = async (req, res) => {
 // Obtener envíos por usuario
 exports.obtenerEnviosPorUsuario = async (req, res) => {
     try {
+        const usuarioIdSolicitado = parseInt(req.params.id);
+        
+        // AGREGAR ESTA VALIDACIÓN:
+        if (req.usuario.Rol !== "admin" && req.usuario.Rol !== "empleado" && req.usuario.id !== usuarioIdSolicitado) {
+            return res.status(403).json({ error: "No tienes permiso para ver estos envíos" });
+        }
+        
         const envios = await Shipment.findAll({
-            where: { id_usuario: req.params.id }
+            where: { id_usuario: usuarioIdSolicitado }
         });
         res.json(envios);
     } catch (error) {
